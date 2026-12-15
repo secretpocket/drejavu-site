@@ -1,0 +1,77 @@
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Assemble site (decode base64 binaries)
+        run: |
+          set -euo pipefail
+          rm -rf _site && mkdir -p _site
+          # text files + .nojekyll
+          cp .nojekyll index.html config.js robots.txt site.webmanifest favicon.svg _site/
+          mkdir -p _site/assets
+          cp assets/*.js assets/*.css _site/assets/
+          # binaries stored as base64 under _b64/
+          cd _b64
+          find . -type f -name '*.b64' | while read -r f; do
+            rel="${f#./}"; rel="${rel%.b64}"
+            mkdir -p "../_site/$(dirname "$rel")"
+            base64 -d "$f" > "../_site/$rel"
+          done
+          cd ..
+          touch _site/.nojekyll
+          echo "Assembled files: $(find _site -type f | wc -l)"
+          find _site -type f | sort
+
+      - name: Verify assembled site matches expected file count
+        run: |
+          n=$(find _site -type f | wc -l)
+          test "$n" -eq 77 || { echo "expected 77 files, got $n"; exit 1; }
+
+      - name: Publish decoded site to gh-pages branch
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./_site
+          publish_branch: gh-pages
+          force_orphan: true
+          user_name: github-actions[bot]
+          user_email: 41898282+github-actions[bot]@users.noreply.github.com
+          commit_message: "Deploy decoded Drejavu site"
+
+      - name: Upload Pages artifact
+        id: upload
+        continue-on-error: true
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
